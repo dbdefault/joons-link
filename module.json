@@ -1,0 +1,225 @@
+{
+  "args": [
+    "serve"
+  ],
+  "executable": "joons-link",
+  "module": "JOONS Link 261219",
+  "product": "JOONS 3.0",
+  "repository": "dbdefault/joons-link",
+  "revision": "261219",
+  "schema_version": 1,
+  "targets": [
+    "windows-x86_64",
+    "linux-x86_64"
+  ],
+  "tools": [
+    {
+      "category": "Link/Status",
+      "description": "Report phone link status: config, relay endpoint, route, and whether the phone answers.",
+      "id": "link.status"
+    },
+    {
+      "category": "Link/Status",
+      "description": "Diagnose the phone link: config file, endpoint, token presence, relay health.",
+      "id": "link.diagnose"
+    },
+    {
+      "category": "Link/Status",
+      "description": "List phones registered in phone.json (names and endpoints, never tokens).",
+      "id": "link.devices"
+    },
+    {
+      "category": "Link/Phone",
+      "description": "Get the phone location via the JOONS phone app (location.get).",
+      "id": "link.location"
+    },
+    {
+      "category": "Link/Phone",
+      "description": "Get today's step count from the phone (health.steps).",
+      "id": "link.steps"
+    },
+    {
+      "category": "Link/Phone",
+      "description": "List phone notifications (notification.list).",
+      "id": "link.notifications"
+    },
+    {
+      "category": "Link/Phone",
+      "description": "Search phone SMS messages (sms.search); params pass through unchanged.",
+      "id": "link.sms"
+    },
+    {
+      "category": "Link/Phone",
+      "description": "Read phone call history (call.history).",
+      "id": "link.calls"
+    },
+    {
+      "category": "Link/Phone",
+      "description": "List phone contacts (contacts.list).",
+      "id": "link.contacts"
+    },
+    {
+      "category": "Link/Files",
+      "description": "List files on the phone (files.list); params pass through unchanged.",
+      "id": "link.files"
+    },
+    {
+      "category": "Link/Files",
+      "description": "Read one file from the phone (file.read); params pass through unchanged.",
+      "id": "link.file_read"
+    },
+    {
+      "category": "Link/Phone",
+      "description": "List apps installed on the phone (apps.list).",
+      "id": "link.apps"
+    },
+    {
+      "category": "Link/Control",
+      "description": "Control phone music (music.* action); params pass through unchanged. Requires user approval.",
+      "id": "link.music",
+      "metadata_only": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Registered phone name or device_id; omit for the default phone"
+          },
+          "params": {
+            "type": "object",
+            "description": "Action parameters, passed to the phone app unchanged"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+          },
+          "action": {
+            "type": "string",
+            "description": "Phone app action name with the matching prefix"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "category": "Link/Control",
+      "description": "Drive the phone UI (ui.* action); params pass through unchanged. Requires user approval.",
+      "id": "link.ui",
+      "metadata_only": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Registered phone name or device_id; omit for the default phone"
+          },
+          "params": {
+            "type": "object",
+            "description": "Action parameters, passed to the phone app unchanged"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+          },
+          "action": {
+            "type": "string",
+            "description": "Phone app action name with the matching prefix"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "category": "Link/Files",
+      "description": "Phone file transfer (transfer.* action); params pass through unchanged. Requires user approval.",
+      "id": "link.transfer",
+      "metadata_only": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Registered phone name or device_id; omit for the default phone"
+          },
+          "params": {
+            "type": "object",
+            "description": "Action parameters, passed to the phone app unchanged"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+          },
+          "action": {
+            "type": "string",
+            "description": "Phone app action name with the matching prefix"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "category": "Link/Control",
+      "description": "Phone Bluetooth (bt.* action); params pass through unchanged. Requires user approval.",
+      "id": "link.bt",
+      "metadata_only": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Registered phone name or device_id; omit for the default phone"
+          },
+          "params": {
+            "type": "object",
+            "description": "Action parameters, passed to the phone app unchanged"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+          },
+          "action": {
+            "type": "string",
+            "description": "Phone app action name with the matching prefix"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "category": "Link/Control",
+      "description": "Submit any JOONS phone app action through the relay; params pass through unchanged. Requires user approval.",
+      "id": "link.call",
+      "metadata_only": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Registered phone name or device_id; omit for the default phone"
+          },
+          "params": {
+            "type": "object",
+            "description": "Action parameters, passed to the phone app unchanged"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+          },
+          "action": {
+            "type": "string",
+            "description": "Phone app action name, e.g. battery.status"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "transport": "stdio"
+}

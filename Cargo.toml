@@ -1,0 +1,29 @@
+[package]
+name = "joons-link"
+version = "0.1.0+261219"
+edition = "2024"
+publish = false
+license = "MIT"
+repository = "https://github.com/dbdefault/joons-link"
+description = "JOONS 3.0 link module: thin client for the JOONS phone app relay"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rmcp = { version = "=3.16.0", default-features = false, features = ["server", "transport-io", "macros", "schemars"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "rt", "macros", "process", "time", "io-util", "sync", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+
+[dev-dependencies]
+assert_cmd = "2"
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
