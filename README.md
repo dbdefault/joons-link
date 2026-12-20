@@ -1,5 +1,9 @@
 # JOONS Link 261219
 
+Maintainers: see the [standalone maintenance guide](MAINTENANCE.md).
+First diagnostic: `joons-link devices` reads local configuration without
+contacting the relay or phone; its output can contain private device metadata.
+
 JOONS 3.0 link module. It connects JOONS 3.0 to the existing JOONS
 phone app (APK unchanged): the phone polls an HTTPS relay, and this
 Rust module submits one job to that relay and polls for the result,
