@@ -24,7 +24,7 @@ struct ToolDef {
 const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "link.status",
-        description: "Report phone link status: config, relay endpoint, route, and whether the phone answers.",
+        description: "Report phone link status, relay and route. Use link.devices and specify device when multiple phones are registered. Without a marked default the first registered phone is selected.",
         read_only: true,
         action: None,
         default_action: None,
@@ -149,7 +149,7 @@ fn schema_for(def: &ToolDef) -> Arc<Map<String, Value>> {
     if def.name != "link.devices" {
         properties.insert(
             "device".to_string(),
-            json!({"type": "string", "description": "Registered phone name or device_id; omit for the default phone"}),
+            json!({"type": "string", "description": "Registered name or device_id. Omission selects the first marked default, otherwise the first registered device. Specify device explicitly when multiple phones are registered."}),
         );
     }
     if def.action.is_some() {
