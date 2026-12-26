@@ -34,7 +34,7 @@ struct PhoneConfig {
     devices: Vec<Device>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize)]
 struct Device {
     device_id: String,
     token: Option<String>,
@@ -43,6 +43,12 @@ struct Device {
     default: bool,
     #[serde(default)]
     endpoints: Vec<String>,
+}
+
+impl Device {
+    fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.device_id)
+    }
 }
 
 fn config_candidates() -> Vec<PathBuf> {
@@ -108,7 +114,7 @@ fn pick_device<'a>(config: &'a PhoneConfig, wanted: Option<&str>) -> Result<&'a 
                     config
                         .devices
                         .iter()
-                        .map(|d| d.name.clone().unwrap_or_else(|| d.device_id.clone()))
+                        .map(|d| d.label())
                         .collect::<Vec<_>>()
                         .join(", ")
                 ))
@@ -189,21 +195,18 @@ pub async fn call_phone(
     timeout_ms: Option<u64>,
 ) -> LinkResult {
     let (_path, config) = load_config()?;
-    let device = pick_device(&config, device)?.clone();
+    let device = pick_device(&config, device)?;
     let token = device
         .token
-        .clone()
+        .as_deref()
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
             LinkError::NotConfigured(format!(
                 "device {} has no client token in phone.json",
-                device
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| device.device_id.clone())
+                device.label()
             ))
         })?;
-    let endpoint = endpoint_for(&config, &device)?;
+    let endpoint = endpoint_for(&config, device)?;
     let timeout_ms = clamp_timeout(timeout_ms);
     let started = Instant::now();
     let request_id = format!(
@@ -218,7 +221,7 @@ pub async fn call_phone(
     let submitted = relay_post(
         &client,
         &endpoint,
-        &token,
+        token,
         &json!({
             "version": 1,
             "action": action,
@@ -230,7 +233,7 @@ pub async fn call_phone(
     )
     .await?;
     if submitted.get("completed").and_then(Value::as_bool) == Some(true) {
-        return Ok(wrap_result(submitted, &device, &endpoint, action, started));
+        return Ok(wrap_result(submitted, device, &endpoint, action, started));
     }
     let job_id = submitted
         .get("job_id")
@@ -249,10 +252,7 @@ pub async fn call_phone(
         if started.elapsed() >= Duration::from_millis(timeout_ms) {
             return Err(LinkError::Offline(format!(
                 "phone {} did not answer action '{action}' within {timeout_ms} ms via {endpoint} (route {}); the phone app may be offline or its connection toggled off",
-                device
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| device.device_id.clone()),
+                device.label(),
                 route_label()
             )));
         }
@@ -260,7 +260,7 @@ pub async fn call_phone(
         let polled = relay_post(
             &client,
             &endpoint,
-            &token,
+            token,
             &json!({
                 "version": 1,
                 "action": "job_result",
@@ -270,7 +270,7 @@ pub async fn call_phone(
         )
         .await?;
         if polled.get("completed").and_then(Value::as_bool) == Some(true) {
-            return Ok(wrap_result(polled, &device, &endpoint, action, started));
+            return Ok(wrap_result(polled, device, &endpoint, action, started));
         }
         if polled.get("ok").and_then(Value::as_bool) == Some(false) {
             let code = polled
@@ -383,8 +383,8 @@ pub async fn diagnose(device: Option<&str>) -> LinkResult {
             }));
         }
     };
-    let device = pick_device(&config, device)?.clone();
-    let endpoint = endpoint_for(&config, &device)?;
+    let device = pick_device(&config, device)?;
+    let endpoint = endpoint_for(&config, device)?;
     let client = http_client()?;
     let health = match client
         .get(format!("{endpoint}/healthz"))
@@ -441,6 +441,15 @@ mod tests {
             ]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn device_labels_preserve_empty_names_and_fall_back_only_when_missing() {
+        let mut cfg = sample_config();
+        cfg.devices[0].name = None;
+        cfg.devices[1].name = Some(String::new());
+        assert_eq!(pick_device(&cfg, None).unwrap().label(), "android:a");
+        assert_eq!(pick_device(&cfg, Some("android:b")).unwrap().label(), "");
     }
 
     #[test]

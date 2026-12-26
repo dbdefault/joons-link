@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rmcp::model::{
@@ -228,10 +227,7 @@ impl LinkServer {
     }
 }
 
-fn opt_str<'a>(
-    args: &'a BTreeMap<String, Value>,
-    name: &str,
-) -> Result<Option<&'a str>, ErrorData> {
+fn opt_str<'a>(args: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>, ErrorData> {
     args.get(name)
         .map(|v| {
             v.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
@@ -241,7 +237,7 @@ fn opt_str<'a>(
         .transpose()
 }
 
-fn opt_timeout(args: &BTreeMap<String, Value>) -> Result<Option<u64>, ErrorData> {
+fn opt_timeout(args: &Map<String, Value>) -> Result<Option<u64>, ErrorData> {
     match args.get("timeout_ms") {
         None => Ok(None),
         Some(v) => v.as_u64().map(Some).ok_or_else(|| {
@@ -279,8 +275,7 @@ impl ServerHandler for LinkServer {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let args: BTreeMap<String, Value> =
-            request.arguments.unwrap_or_default().into_iter().collect();
+        let args = request.arguments.unwrap_or_default();
         let def = TOOLS
             .iter()
             .find(|d| d.name == request.name.as_ref())
@@ -326,7 +321,7 @@ impl ServerHandler for LinkServer {
     }
 }
 
-fn resolve_action(def: &ToolDef, args: &BTreeMap<String, Value>) -> Result<String, ErrorData> {
+fn resolve_action(def: &ToolDef, args: &Map<String, Value>) -> Result<String, ErrorData> {
     match def.action {
         Some("*") => opt_str(args, "action")?
             .filter(|a| !a.trim().is_empty())
@@ -368,14 +363,14 @@ mod input_tests {
     use super::*;
     #[test]
     fn malformed_device_never_selects_default() {
-        assert_eq!(opt_str(&BTreeMap::new(), "device").unwrap(), None);
+        assert_eq!(opt_str(&Map::new(), "device").unwrap(), None);
         for v in [Value::Null, json!(" "), json!(1), json!(false)] {
-            let m = BTreeMap::from([("device".into(), v)]);
+            let m = Map::from_iter([("device".into(), v)]);
             assert!(opt_str(&m, "device").is_err());
         }
         assert_eq!(
             opt_str(
-                &BTreeMap::from([("device".into(), json!("fixture"))]),
+                &Map::from_iter([("device".into(), json!("fixture"))]),
                 "device"
             )
             .unwrap(),
@@ -389,10 +384,10 @@ mod input_tests {
             .filter(|t| t.action.is_some_and(|a| a.ends_with('.')))
         {
             for v in [Value::Null, json!(""), json!(5)] {
-                assert!(resolve_action(tool, &BTreeMap::from([("action".into(), v)])).is_err());
+                assert!(resolve_action(tool, &Map::from_iter([("action".into(), v)])).is_err());
             }
             if let Some(action) = tool.default_action {
-                assert_eq!(resolve_action(tool, &BTreeMap::new()).unwrap(), action);
+                assert_eq!(resolve_action(tool, &Map::new()).unwrap(), action);
             }
         }
     }
