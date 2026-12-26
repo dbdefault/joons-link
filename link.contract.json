@@ -289,7 +289,7 @@
         "properties": {
           "device": {
             "type": "string",
-            "description": "Registered phone name or device_id; omit for the default phone"
+            "description": "Registered name or device_id. Omission selects the first marked default, otherwise the first registered device. Specify device explicitly when multiple phones are registered."
           },
           "params": {
             "type": "object",
@@ -317,7 +317,7 @@
         "properties": {
           "device": {
             "type": "string",
-            "description": "Registered phone name or device_id; omit for the default phone"
+            "description": "Registered name or device_id. Omission selects the first marked default, otherwise the first registered device. Specify device explicitly when multiple phones are registered."
           },
           "params": {
             "type": "object",
@@ -345,7 +345,7 @@
         "properties": {
           "device": {
             "type": "string",
-            "description": "Registered phone name or device_id; omit for the default phone"
+            "description": "Registered name or device_id. Omission selects the first marked default, otherwise the first registered device. Specify device explicitly when multiple phones are registered."
           },
           "params": {
             "type": "object",
@@ -373,7 +373,7 @@
         "properties": {
           "device": {
             "type": "string",
-            "description": "Registered phone name or device_id; omit for the default phone"
+            "description": "Registered name or device_id. Omission selects the first marked default, otherwise the first registered device. Specify device explicitly when multiple phones are registered."
           },
           "params": {
             "type": "object",
@@ -401,7 +401,7 @@
         "properties": {
           "device": {
             "type": "string",
-            "description": "Registered phone name or device_id; omit for the default phone"
+            "description": "Registered name or device_id. Omission selects the first marked default, otherwise the first registered device. Specify device explicitly when multiple phones are registered."
           },
           "params": {
             "type": "object",
