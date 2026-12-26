@@ -42,6 +42,57 @@ class Relay(BaseHTTPRequestHandler):
 
 
 class LinkContract(unittest.TestCase):
+    def test_mcp_rejects_unsupported_selectors_before_dispatch_or_probe(self):
+        cases = [
+            ("link.status", {"devcie": "other"}),
+            ("link.steps", {"deivce": "other", "params": {"date": "today"}}),
+            ("link.devices", {"device": "other"}),
+            ("link.diagnose", {"timeout_ms": 1000}),
+            ("link.location", {"action": "other.action"}),
+            ("link.ui", {"acton": "ui.status"}),
+            ("link.call", {"action": "example.read", "device_id": "other"}),
+            ("link.status", {"device": None}),
+            ("link.steps", {"params": []}),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for probe in ["0", "1"]:
+                env = dict(PATH=os.environ["PATH"], HOME=tmp, JOONS_CONTRACT_PROBE=probe,
+                           JOONS_LINK_CONFIG=str(Path(tmp) / "absent.json"),
+                           JOONS_LINK_ENDPOINT="http://127.0.0.1:1")
+                if os.name == "nt":
+                    env["SystemRoot"] = os.environ["SystemRoot"]
+                with subprocess.Popen([BIN, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      text=True, env=env) as proc:
+                    guard = threading.Timer(10, proc.kill)
+                    guard.start()
+                    try:
+                        def message(method, params, req_id=None):
+                            msg = dict(jsonrpc="2.0", method=method, params=params)
+                            if req_id is not None:
+                                msg["id"] = req_id
+                            print(json.dumps(msg), file=proc.stdin, flush=True)
+                            if req_id is not None:
+                                reply = json.loads(proc.stdout.readline())
+                                self.assertEqual(reply["id"], req_id)
+                                return reply
+
+                        self.assertIn("result", message("initialize", dict(
+                            protocolVersion="2025-06-18", clientInfo=dict(name="test", version="1"),
+                            capabilities={}), 1))
+                        message("notifications/initialized", {})
+                        for i, (name, args) in enumerate(cases, 2):
+                            with self.subTest(probe=probe, name=name, args=args):
+                                reply = message("tools/call", dict(name=name, arguments=args), i)
+                                self.assertEqual(reply.get("error", {}).get("code"), -32602)
+                        if probe == "1":
+                            ok = message("tools/call", dict(name="link.steps", arguments={
+                                "device": "other", "params": {"nested": [1, 2]}}), 50)
+                            self.assertTrue(ok["result"]["structuredContent"]["probe"])
+                    finally:
+                        proc.stdin.close()
+                        proc.wait(timeout=5)
+                        guard.cancel()
+
     def run_case(self, replies, calls, command="status"):
         with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Relay) as server:
             config = Path(tmp) / "fixture.json"

@@ -43,6 +43,9 @@ Approval required: `link.music` (music.*), `link.ui` (ui.*),
 (any phone app action). `params` pass through to the phone app
 unchanged; `device` selects a registered phone by name or
 device_id. Omission selects the default or the first registered device.
+Use only the top-level fields listed for each tool. An unknown field
+or a misspelled selector is rejected before any relay request. Put
+action-specific fields inside `params`.
 `timeout_ms` covers submission and polling, including response bodies
 and waits (default 30000 for actions, 8000 for status, range 1000–110000).
 A timeout leaves the action outcome unknown. Check the job before retrying.

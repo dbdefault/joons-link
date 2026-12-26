@@ -143,16 +143,28 @@ const TOOLS: &[ToolDef] = &[
     },
 ];
 
+impl ToolDef {
+    fn accepts(&self, key: &str) -> bool {
+        match key {
+            "device" => self.name != "link.devices",
+            "params" => self.action.is_some(),
+            "timeout_ms" => self.action.is_some() || self.name == "link.status",
+            "action" => self.action.is_some_and(|a| a == "*" || a.ends_with('.')),
+            _ => false,
+        }
+    }
+}
+
 fn schema_for(def: &ToolDef) -> Arc<Map<String, Value>> {
     let mut properties = Map::new();
     let mut required: Vec<&str> = Vec::new();
-    if def.name != "link.devices" {
+    if def.accepts("device") {
         properties.insert(
             "device".to_string(),
             json!({"type": "string", "description": "Registered name or device_id. Omission selects the first marked default, otherwise the first registered device. Specify device explicitly when multiple phones are registered."}),
         );
     }
-    if def.action.is_some() {
+    if def.accepts("params") {
         properties.insert(
             "params".to_string(),
             json!({"type": "object", "description": "Action parameters, passed to the phone app unchanged"}),
@@ -282,21 +294,31 @@ impl ServerHandler for LinkServer {
             .ok_or_else(|| {
                 ErrorData::invalid_params(format!("unknown tool '{}'", request.name), None)
             })?;
+        // A misspelled selector must never silently choose the default phone.
+        if args.keys().any(|key| !def.accepts(key)) {
+            return Err(ErrorData::invalid_params(
+                format!("unsupported argument for {}", def.name),
+                None,
+            ));
+        }
+        let params = if def.action.is_some() {
+            action_params(def.name, args.remove("params"))?
+        } else {
+            Value::Null
+        };
+        let device = opt_str(&args, "device")?;
+        let timeout_ms = opt_timeout(&args)?;
         if def.read_only
             && let Some(probe) = probe_response(def.name)
         {
             return Ok(CallToolResult::structured(probe).into());
         }
-        let params = def.action.and_then(|_| args.remove("params"));
-        let device = opt_str(&args, "device")?;
-        let timeout_ms = opt_timeout(&args)?;
         let value = match def.name {
             "link.status" => tools::status(device, timeout_ms).await,
             "link.diagnose" => tools::diagnose(device).await,
             "link.devices" => tools::devices(),
             _ => {
                 let action = resolve_action(def, &args)?;
-                let params = action_params(def.name, params)?;
                 tools::call_phone(&action, params, device, timeout_ms).await
             }
         }
@@ -366,6 +388,31 @@ pub async fn serve_stdio() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+    #[test]
+    fn supported_arguments_match_every_advertised_schema() {
+        for def in TOOLS {
+            let schema = schema_for(def);
+            let props = schema["properties"].as_object().unwrap();
+            assert_eq!(schema["additionalProperties"], false);
+            for key in [
+                "device",
+                "params",
+                "action",
+                "timeout_ms",
+                "devcie",
+                "extra",
+            ] {
+                assert_eq!(
+                    def.accepts(key),
+                    props.contains_key(key),
+                    "{} {key}",
+                    def.name
+                );
+            }
+            assert!(props.keys().all(|key| def.accepts(key)));
+        }
+    }
+
     #[test]
     fn nested_params_and_steps_defaults_are_preserved() {
         for value in [None, Some(json!({}))] {
