@@ -13,8 +13,7 @@ rewriting of phone replies.
 Direct connection is the default: the phone talks to the Seattle
 relay and this module runs on Seattle, so BRAIN can be off. Pointing
 `JOONS_LINK_ENDPOINT` at a BRAIN relay (and `JOONS_LINK_ROUTE=brain`)
-is the fallback route. `link.status` always reports the route and
-endpoint actually used.
+is the fallback route. `route` is a configured label. Check `link.endpoint` on completed responses and inspect the error code and online status on failures. An error may omit the endpoint.
 
 ## Configuration
 

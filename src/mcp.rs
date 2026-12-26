@@ -228,8 +228,17 @@ impl LinkServer {
     }
 }
 
-fn opt_str<'a>(args: &'a BTreeMap<String, Value>, name: &str) -> Option<&'a str> {
-    args.get(name).and_then(Value::as_str)
+fn opt_str<'a>(
+    args: &'a BTreeMap<String, Value>,
+    name: &str,
+) -> Result<Option<&'a str>, ErrorData> {
+    args.get(name)
+        .map(|v| {
+            v.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+                ErrorData::invalid_params(format!("expected a nonempty string for '{name}'"), None)
+            })
+        })
+        .transpose()
 }
 
 fn opt_timeout(args: &BTreeMap<String, Value>) -> Result<Option<u64>, ErrorData> {
@@ -283,7 +292,7 @@ impl ServerHandler for LinkServer {
         {
             return Ok(CallToolResult::structured(probe).into());
         }
-        let device = opt_str(&args, "device");
+        let device = opt_str(&args, "device")?;
         let timeout_ms = opt_timeout(&args)?;
         let value = match def.name {
             "link.status" => tools::status(device, timeout_ms).await,
@@ -319,14 +328,14 @@ impl ServerHandler for LinkServer {
 
 fn resolve_action(def: &ToolDef, args: &BTreeMap<String, Value>) -> Result<String, ErrorData> {
     match def.action {
-        Some("*") => opt_str(args, "action")
+        Some("*") => opt_str(args, "action")?
             .filter(|a| !a.trim().is_empty())
             .map(|a| a.trim().to_string())
             .ok_or_else(|| {
                 ErrorData::invalid_params("missing string argument 'action'".to_string(), None)
             }),
         Some(prefix) if prefix.ends_with('.') => {
-            let action = opt_str(args, "action")
+            let action = opt_str(args, "action")?
                 .map(|a| a.trim().to_string())
                 .filter(|a| !a.is_empty())
                 .or_else(|| def.default_action.map(str::to_string))
@@ -352,4 +361,39 @@ pub async fn serve_stdio() -> Result<(), Box<dyn std::error::Error>> {
     let server = LinkServer;
     server.serve(stdio()).await?.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+    #[test]
+    fn malformed_device_never_selects_default() {
+        assert_eq!(opt_str(&BTreeMap::new(), "device").unwrap(), None);
+        for v in [Value::Null, json!(" "), json!(1), json!(false)] {
+            let m = BTreeMap::from([("device".into(), v)]);
+            assert!(opt_str(&m, "device").is_err());
+        }
+        assert_eq!(
+            opt_str(
+                &BTreeMap::from([("device".into(), json!("fixture"))]),
+                "device"
+            )
+            .unwrap(),
+            Some("fixture")
+        );
+    }
+    #[test]
+    fn bad_action_is_not_a_default() {
+        for tool in TOOLS
+            .iter()
+            .filter(|t| t.action.is_some_and(|a| a.ends_with('.')))
+        {
+            for v in [Value::Null, json!(""), json!(5)] {
+                assert!(resolve_action(tool, &BTreeMap::from([("action".into(), v)])).is_err());
+            }
+            if let Some(action) = tool.default_action {
+                assert_eq!(resolve_action(tool, &BTreeMap::new()).unwrap(), action);
+            }
+        }
+    }
 }

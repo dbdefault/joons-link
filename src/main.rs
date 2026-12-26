@@ -59,6 +59,7 @@ fn init_tracing() {
 async fn main() -> ExitCode {
     init_tracing();
     let cli = Cli::parse();
+    let is_call = matches!(&cli.command, Command::Call { .. });
     let result = match cli.command {
         Command::Status { device, timeout_ms } => {
             tools::status(device.as_deref(), timeout_ms).await
@@ -96,11 +97,31 @@ async fn main() -> ExitCode {
                 "{}",
                 serde_json::to_string_pretty(&value).unwrap_or_else(|_| json!(null).to_string())
             );
-            ExitCode::SUCCESS
+            completed_exit(is_call, &value)
         }
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn completed_exit(is_call: bool, value: &Value) -> ExitCode {
+    if is_call && value.get("ok").and_then(Value::as_bool) == Some(false) {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+#[test]
+fn phone_failure_is_nonzero_only_for_call() {
+    assert_eq!(
+        completed_exit(true, &json!({"ok":false})),
+        ExitCode::FAILURE
+    );
+    assert_eq!(
+        completed_exit(false, &json!({"ok":false})),
+        ExitCode::SUCCESS
+    );
+    assert_eq!(completed_exit(true, &json!({"ok":true})), ExitCode::SUCCESS);
 }
