@@ -156,6 +156,7 @@ fn clamp_timeout(timeout_ms: Option<u64>) -> u64 {
 
 fn http_client() -> Result<reqwest::Client, LinkError> {
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| LinkError::Relay(format!("http client: {e}")))
@@ -173,17 +174,22 @@ async fn relay_post(
         .json(body)
         .send()
         .await
-        .map_err(|e| LinkError::Relay(format!("relay unreachable at {endpoint}: {e}")))?;
+        .map_err(|e| LinkError::Relay(format!("relay request failed at {endpoint}: {e}; action outcome unknown, verify before retrying")))?;
     let status = response.status();
-    let value: Value = response
-        .json()
-        .await
-        .map_err(|e| LinkError::Relay(format!("relay returned non-JSON (HTTP {status}): {e}")))?;
     if status.as_u16() == 401 || status.as_u16() == 403 {
         return Err(LinkError::Unauthorized(format!(
             "relay rejected the client token (HTTP {status}); reissue the connection file and phone.json together"
         )));
     }
+    if !status.is_success() {
+        return Err(LinkError::Relay(format!(
+            "relay HTTP {status}; action outcome unknown, verify before retrying"
+        )));
+    }
+    let value: Value = response
+        .json()
+        .await
+        .map_err(|e| LinkError::Relay(format!("relay returned non-JSON (HTTP {status}): {e}; action outcome unknown, verify before retrying")))?;
     Ok(value)
 }
 
@@ -218,79 +224,89 @@ pub async fn call_phone(
             .unwrap_or(0)
     );
     let client = http_client()?;
-    let submitted = relay_post(
-        &client,
-        &endpoint,
-        token,
-        &json!({
-            "version": 1,
-            "action": action,
-            "device_id": device.device_id,
-            "request_id": request_id,
-            "target": {},
-            "params": params,
-        }),
-    )
-    .await?;
-    if submitted.get("completed").and_then(Value::as_bool) == Some(true) {
-        return Ok(wrap_result(submitted, device, &endpoint, action, started));
-    }
-    let job_id = submitted
-        .get("job_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            LinkError::Relay(format!(
-                "relay did not accept the job: {}",
-                submitted
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("no job_id")
-            ))
-        })?
-        .to_string();
-    loop {
-        if started.elapsed() >= Duration::from_millis(timeout_ms) {
-            return Err(LinkError::Offline(format!(
-                "phone {} did not answer action '{action}' within {timeout_ms} ms via {endpoint} (route {}); the phone app may be offline or its connection toggled off",
-                device.label(),
-                route_label()
-            )));
+    let deadline = tokio::time::Instant::from_std(started + Duration::from_millis(timeout_ms));
+    let timed_out = || {
+        LinkError::Relay(format!(
+            "deadline of {timeout_ms} ms reached; action outcome unknown, verify before retrying"
+        ))
+    };
+    let exchange = async {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(timed_out());
         }
-        tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
-        let polled = relay_post(
+        let submitted = relay_post(
             &client,
             &endpoint,
             token,
             &json!({
                 "version": 1,
-                "action": "job_result",
+                "action": action,
                 "device_id": device.device_id,
-                "job_id": job_id,
+                "request_id": request_id,
+                "target": {},
+                "params": params,
             }),
         )
         .await?;
-        if polled.get("completed").and_then(Value::as_bool) == Some(true) {
-            return Ok(wrap_result(polled, device, &endpoint, action, started));
+        if submitted.get("completed").and_then(Value::as_bool) == Some(true) {
+            return Ok(wrap_result(submitted, device, &endpoint, action, started));
         }
-        if polled.get("ok").and_then(Value::as_bool) == Some(false) {
-            let code = polled
-                .get("code")
-                .and_then(Value::as_str)
-                .unwrap_or("RELAY_ERROR");
-            if code == "RELAY_EXPIRED" {
-                return Err(LinkError::Offline(format!(
-                    "job for action '{action}' expired at the relay before the phone answered; the phone is likely offline"
+        let job_id = submitted
+            .get("job_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                LinkError::Relay(format!(
+                    "relay did not accept the job: {}",
+                    submitted
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("no job_id")
+                ))
+            })?
+            .to_string();
+        loop {
+            tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+            if tokio::time::Instant::now() >= deadline {
+                return Err(timed_out());
+            }
+            let polled = relay_post(
+                &client,
+                &endpoint,
+                token,
+                &json!({
+                    "version": 1,
+                    "action": "job_result",
+                    "device_id": device.device_id,
+                    "job_id": job_id,
+                }),
+            )
+            .await?;
+            if polled.get("completed").and_then(Value::as_bool) == Some(true) {
+                return Ok(wrap_result(polled, device, &endpoint, action, started));
+            }
+            if polled.get("ok").and_then(Value::as_bool) == Some(false) {
+                let code = polled
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or("RELAY_ERROR");
+                if code == "RELAY_EXPIRED" {
+                    return Err(LinkError::Offline(format!(
+                        "job for action '{action}' expired at the relay before the phone answered; the phone is likely offline"
+                    )));
+                }
+                return Err(LinkError::Relay(format!(
+                    "relay error {code}: {}",
+                    polled
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown")
                 )));
             }
-            return Err(LinkError::Relay(format!(
-                "relay error {code}: {}",
-                polled
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown")
-            )));
         }
-    }
+    };
+    tokio::time::timeout_at(deadline, exchange)
+        .await
+        .map_err(|_| timed_out())?
 }
 
 fn wrap_result(

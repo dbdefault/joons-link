@@ -159,13 +159,13 @@ fn schema_for(def: &ToolDef) -> Arc<Map<String, Value>> {
         );
         properties.insert(
             "timeout_ms".to_string(),
-            json!({"type": "integer", "description": "Wait for the phone at most this long (default 30000, max 110000)"}),
+            json!({"type": "integer", "description": "Submit and poll budget in ms (default 30000, clamped to 1000-110000). A timeout leaves the outcome unknown. Verify before retrying."}),
         );
     }
     if def.name == "link.status" {
         properties.insert(
             "timeout_ms".to_string(),
-            json!({"type": "integer", "description": "Probe wait (default 8000, max 110000)"}),
+            json!({"type": "integer", "description": "Status budget in ms (default 8000, clamped to 1000-110000). A timeout does not prove the phone is offline."}),
         );
     }
     match def.action {

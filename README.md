@@ -42,8 +42,11 @@ Approval required: `link.music` (music.*), `link.ui` (ui.*),
 `link.transfer` (transfer.*), `link.bt` (bt.*), and `link.call`
 (any phone app action). `params` pass through to the phone app
 unchanged; `device` selects a registered phone by name or
-device_id (default phone when omitted); `timeout_ms` bounds the
-wait for the phone (default 30000, max 110000).
+device_id. Omission selects the default or the first registered device.
+`timeout_ms` covers submission and polling, including response bodies
+and waits (default 30000 for actions, 8000 for status, range 1000–110000).
+A timeout leaves the action outcome unknown. Check the job before retrying.
+Use the final relay endpoint directly because redirects are not followed.
 
 Failures are explicit: `not_configured` (no phone.json, device or
 token), `offline` (phone did not answer in time or the job

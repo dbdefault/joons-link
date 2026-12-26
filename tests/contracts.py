@@ -1,0 +1,106 @@
+"""Exercise Link against a temporary loopback relay without a phone."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BIN = Path(__file__).resolve().parents[1] / "target" / "release" / (
+    "joons-link.exe" if os.name == "nt" else "joons-link"
+)
+
+
+class Relay(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self):
+        status, body, delay = self.server.replies.pop(0)
+        self.send_response(status)
+        if status == 307:
+            self.send_header("Location", "/redirected")
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        time.sleep(delay)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.calls.append(data["action"])
+        self.reply()
+
+    def do_GET(self):
+        self.server.calls.append(self.path)
+        self.reply()
+
+
+class LinkContract(unittest.TestCase):
+    def run_case(self, replies, calls, command="status"):
+        with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Relay) as server:
+            config = Path(tmp) / "fixture.json"
+            config.write_text(json.dumps({"devices": [{"device_id": "sample", "token": "fixture"}]}))
+            server.calls = []
+            server.replies = replies
+            worker = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+            worker.start()
+            env = dict(PATH=os.environ["PATH"], HOME=tmp, JOONS_LINK_CONFIG=str(config),
+                       JOONS_LINK_ENDPOINT=f"http://127.0.0.1:{server.server_port}")
+            if os.name == "nt":
+                env["SystemRoot"] = os.environ["SystemRoot"]
+            try:
+                args = [BIN, command]
+                if command == "status":
+                    args += ["--timeout-ms", "1000"]
+                start = time.monotonic()
+                result = subprocess.check_output(args, env=env, timeout=5)
+                duration = time.monotonic() - start
+            finally:
+                server.shutdown()
+                worker.join()
+            self.assertEqual(server.calls, calls)
+            return json.loads(result), duration
+
+    def test_http_status_precedes_decoding(self):
+        for status, body, code in [(401, b"denied", "UNAUTHORIZED"),
+                                   (403, b"", "UNAUTHORIZED"),
+                                   (307, b"", "RELAY_ERROR"),
+                                   (503, b'{"ok":true,"completed":true}', "RELAY_ERROR"),
+                                   (200, b"invalid", "RELAY_ERROR")]:
+            with self.subTest(status=status):
+                out, _ = self.run_case([(status, body, 0)], ["battery.status"])
+                self.assertEqual(out.get("code"), code)
+                self.assertFalse(out["online"])
+
+    def test_budget_covers_submit_and_poll_body(self):
+        for poll in [False, True]:
+            with self.subTest(poll=poll):
+                replies = [(200, b'{"job_id":"sample"}', 0)] if poll else []
+                calls = ["battery.status", "job_result"] if poll else ["battery.status"]
+                replies.append((200, b'{"ok":true,"completed":true}', 2.5))
+                out, duration = self.run_case(replies, calls)
+                self.assertLess(duration, 2)
+                self.assertFalse(out["ok"])
+                self.assertIn("unknown", out["error"])
+
+    def test_poll_rejection_preserves_auth_classification(self):
+        out, _ = self.run_case([(200, b'{"job_id":"sample"}', 0), (403, b"denied", 0)],
+                               ["battery.status", "job_result"])
+        self.assertEqual(out["code"], "UNAUTHORIZED")
+
+    def test_health_response_and_phone_completion_are_separate(self):
+        out, _ = self.run_case([(503, b"busy", 0)], ["/healthz"], "diagnose")
+        self.assertFalse(out["ok"])
+        self.assertTrue(out["relay_health"]["reachable"])
+        out, _ = self.run_case([(200, b'{"ok":true,"completed":true}', 0)], ["battery.status"])
+        self.assertTrue(out["online"])
+
+
+if __name__ == "__main__":
+    unittest.main()

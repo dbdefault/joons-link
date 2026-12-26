@@ -105,8 +105,12 @@ Action results preserve the phone reply with added `link` action, device,
 endpoint, route and elapsed metadata. A phone reply with `ok: false` is an MCP
 error result for action tools. `status` instead converts many errors to
 structured `ok: false` with a code; CLI exit success can therefore accompany
-an offline status. `diagnose` reports `ok` from HTTP reachability, not HTTP
-success or phone availability; it can expose the health response body.
+an offline status. For `diagnose`, reachable means the relay answered HTTP.
+Only 2xx yields ok. The response can include the health body. No phone job
+is sent by this check. Redirects are not followed. For phone requests,
+the same deadline covers submission, response bodies, sleeps and polling.
+A local deadline produces RELAY_ERROR with an unknown action outcome.
+Verify job state before any manual retry.
 
 ### Synthetic fixture and source-derived responses
 
@@ -140,10 +144,9 @@ structured value `{"ok":true,"probe":true,"tool":"link.status","note":"isolated 
 With probe mode off and missing config, `status` instead returns an excerpt
 `{"ok":false,"online":false,"code":"NOT_CONFIGURED"}` with error and build
 metadata. For a reachable relay responding HTTP 503, `diagnose` can return
-`"ok":true` with `relay_health` containing
+`"ok":false` with `relay_health` containing
 `{"reachable":true,"http_status":503,"body":null}`; reachability is not
-HTTP success. The latter body is `null` only if the response is not parsed
-as JSON. These paths are defined by `status` and `diagnose` in
+HTTP success. The body can be null for a JSON null or a decoding failure. These paths are defined by `status` and `diagnose` in
 [`src/tools.rs`](src/tools.rs).
 
 ### Worked diagnosis → repair → verification
@@ -169,8 +172,8 @@ and deployment actions require their own authorization.
    procedure; only with consent submit a fresh read-only status request and
    inspect both `online` and the phone reply. A healthy `/healthz` alone is
    insufficient.
-3. **Rejected token.** Diagnosis: JSON HTTP 401/403 maps to `unauthorized`;
-   a non-JSON error instead becomes `relay_error`. Repair: arrange authorized
+3. **Rejected token.** Diagnosis: HTTP 401/403 maps to `unauthorized` before
+   decoding the response body. Other non-2xx action responses yield `relay_error`. Repair: arrange authorized
    reissue of the matching connection file and phone config, never printing
    the token. Verification: verify token presence locally, then, if approved,
    perform a real status check; `has_token:true` only confirms nonempty text.

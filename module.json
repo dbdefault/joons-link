@@ -91,7 +91,7 @@
           },
           "timeout_ms": {
             "type": "integer",
-            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+            "description": "Submit and poll budget in ms (default 30000, clamped to 1000-110000). A timeout leaves the outcome unknown. Verify before retrying."
           },
           "action": {
             "type": "string",
@@ -120,7 +120,7 @@
           },
           "timeout_ms": {
             "type": "integer",
-            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+            "description": "Submit and poll budget in ms (default 30000, clamped to 1000-110000). A timeout leaves the outcome unknown. Verify before retrying."
           },
           "action": {
             "type": "string",
@@ -149,7 +149,7 @@
           },
           "timeout_ms": {
             "type": "integer",
-            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+            "description": "Submit and poll budget in ms (default 30000, clamped to 1000-110000). A timeout leaves the outcome unknown. Verify before retrying."
           },
           "action": {
             "type": "string",
@@ -178,7 +178,7 @@
           },
           "timeout_ms": {
             "type": "integer",
-            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+            "description": "Submit and poll budget in ms (default 30000, clamped to 1000-110000). A timeout leaves the outcome unknown. Verify before retrying."
           },
           "action": {
             "type": "string",
@@ -207,7 +207,7 @@
           },
           "timeout_ms": {
             "type": "integer",
-            "description": "Wait for the phone at most this long (default 30000, max 110000)"
+            "description": "Submit and poll budget in ms (default 30000, clamped to 1000-110000). A timeout leaves the outcome unknown. Verify before retrying."
           },
           "action": {
             "type": "string",
