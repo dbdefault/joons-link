@@ -275,7 +275,7 @@ impl ServerHandler for LinkServer {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let args = request.arguments.unwrap_or_default();
+        let mut args = request.arguments.unwrap_or_default();
         let def = TOOLS
             .iter()
             .find(|d| d.name == request.name.as_ref())
@@ -287,6 +287,7 @@ impl ServerHandler for LinkServer {
         {
             return Ok(CallToolResult::structured(probe).into());
         }
+        let params = def.action.and_then(|_| args.remove("params"));
         let device = opt_str(&args, "device")?;
         let timeout_ms = opt_timeout(&args)?;
         let value = match def.name {
@@ -295,16 +296,7 @@ impl ServerHandler for LinkServer {
             "link.devices" => tools::devices(),
             _ => {
                 let action = resolve_action(def, &args)?;
-                let mut params = args.get("params").cloned().unwrap_or_else(|| json!({}));
-                if !params.is_object() {
-                    return Err(ErrorData::invalid_params(
-                        "params must be an object".to_string(),
-                        None,
-                    ));
-                }
-                if def.name == "link.steps" && params.as_object().is_some_and(|o| o.is_empty()) {
-                    params = json!({"date": "today"});
-                }
+                let params = action_params(def.name, params)?;
                 tools::call_phone(&action, params, device, timeout_ms).await
             }
         }
@@ -319,6 +311,19 @@ impl ServerHandler for LinkServer {
         }
         Ok(result.into())
     }
+}
+
+fn action_params(name: &str, params: Option<Value>) -> Result<Value, ErrorData> {
+    let Value::Object(mut obj) = params.unwrap_or_else(|| json!({})) else {
+        return Err(ErrorData::invalid_params(
+            "params must be an object".to_string(),
+            None,
+        ));
+    };
+    if name == "link.steps" && obj.is_empty() {
+        obj.insert("date".into(), json!("today"));
+    }
+    Ok(Value::Object(obj))
 }
 
 fn resolve_action(def: &ToolDef, args: &Map<String, Value>) -> Result<String, ErrorData> {
@@ -361,6 +366,23 @@ pub async fn serve_stdio() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+    #[test]
+    fn nested_params_and_steps_defaults_are_preserved() {
+        for value in [None, Some(json!({}))] {
+            assert_eq!(
+                action_params("link.steps", value.clone()).unwrap(),
+                json!({"date": "today"})
+            );
+            assert_eq!(action_params("link.call", value).unwrap(), json!({}));
+        }
+        for invalid in [json!(null), json!([]), json!(0), json!("today")] {
+            assert!(action_params("link.steps", Some(invalid)).is_err());
+        }
+        let params = json!({"date": "2020-01-31", "extra": [{"counts": [3, 8]}, null]});
+        let expected = params.clone();
+        assert_eq!(action_params("link.steps", Some(params)).unwrap(), expected);
+    }
+
     #[test]
     fn malformed_device_never_selects_default() {
         assert_eq!(opt_str(&Map::new(), "device").unwrap(), None);

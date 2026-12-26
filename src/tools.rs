@@ -234,20 +234,17 @@ pub async fn call_phone(
         if tokio::time::Instant::now() >= deadline {
             return Err(timed_out());
         }
-        let submitted = relay_post(
-            &client,
-            &endpoint,
-            token,
-            &json!({
+        let submitted = {
+            let mut body = json!({
                 "version": 1,
                 "action": action,
                 "device_id": device.device_id,
                 "request_id": request_id,
                 "target": {},
-                "params": params,
-            }),
-        )
-        .await?;
+            });
+            body["params"] = params;
+            relay_post(&client, &endpoint, token, &body).await?
+        };
         if submitted.get("completed").and_then(Value::as_bool) == Some(true) {
             return Ok(wrap_result(submitted, device, &endpoint, action, started));
         }
