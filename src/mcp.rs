@@ -32,7 +32,7 @@ const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "link.diagnose",
-        description: "Diagnose the phone link: config file, endpoint, token presence, relay health.",
+        description: "Diagnose the phone link: config file, endpoint, token presence, relay health. reachable indicates an HTTP response. Check ok for a 2xx health status.",
         read_only: true,
         action: None,
         default_action: None,

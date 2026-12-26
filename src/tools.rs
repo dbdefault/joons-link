@@ -365,6 +365,10 @@ pub async fn status(device: Option<&str>, timeout_ms: Option<u64>) -> LinkResult
     }
 }
 
+fn relay_healthy(health: &Value) -> bool {
+    health["reachable"] == true && matches!(health["http_status"].as_u64(), Some(200..=299))
+}
+
 pub async fn diagnose(device: Option<&str>) -> LinkResult {
     let (path, config) = match load_config() {
         Ok(pair) => pair,
@@ -396,7 +400,7 @@ pub async fn diagnose(device: Option<&str>) -> LinkResult {
         Err(e) => json!({"reachable": false, "error": e.to_string()}),
     };
     Ok(json!({
-        "ok": health.get("reachable").and_then(Value::as_bool).unwrap_or(false),
+        "ok": relay_healthy(&health),
         "config_path": path.display().to_string(),
         "transport": config.transport,
         "route": route_label(),
@@ -413,6 +417,18 @@ pub async fn diagnose(device: Option<&str>) -> LinkResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_requires_a_successful_http_response() {
+        for status in [200, 204, 299, 300, 404, 500] {
+            let health = json!({"reachable":true,"http_status":status});
+            assert_eq!(relay_healthy(&health), status < 300);
+        }
+        assert!(!relay_healthy(
+            &json!({"reachable":false,"error":"connection refused"})
+        ));
+        assert!(!relay_healthy(&json!({"reachable":true})));
+    }
 
     fn sample_config() -> PhoneConfig {
         serde_json::from_value(json!({
