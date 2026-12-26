@@ -170,7 +170,7 @@ and deployment actions require their own authorization.
    configuration; do not blindly replay a potentially mutating job.
    Verification: first inspect job state using the available operator
    procedure; only with consent submit a fresh read-only status request and
-   inspect both `online` and the phone reply. A healthy `/healthz` alone is
+   inspect both `online` and the phone reply. A reply can carry `ok:false`. If `online:false`, read `code` and `error` before drawing conclusions about device availability. A healthy `/healthz` alone is
    insufficient.
 3. **Rejected token.** Diagnosis: HTTP 401/403 maps to `unauthorized` before
    decoding the response body. Other non-2xx action responses yield `relay_error`. Repair: arrange authorized

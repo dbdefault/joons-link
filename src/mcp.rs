@@ -24,14 +24,14 @@ struct ToolDef {
 const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "link.status",
-        description: "Report phone link status, relay and route. Use link.devices and specify device when multiple phones are registered. Without a marked default the first registered phone is selected.",
+        description: "Check the phone using battery.status. online=true confirms a reply. Check ok for the action result. online=false means unconfirmed on this attempt. Inspect code and error. Use link.devices and specify device when multiple phones are registered. Without a marked default the first registered phone is selected.",
         read_only: true,
         action: None,
         default_action: None,
     },
     ToolDef {
         name: "link.diagnose",
-        description: "Diagnose the phone link: config file, endpoint, token presence, relay health. reachable indicates an HTTP response. Check ok for a 2xx health status.",
+        description: "Check configuration and relay health without contacting the phone. reachable indicates an HTTP response. Check ok for a 2xx health status.",
         read_only: true,
         action: None,
         default_action: None,

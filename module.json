@@ -15,12 +15,12 @@
   "tools": [
     {
       "category": "Link/Status",
-      "description": "Report phone link status: config, relay endpoint, route, and whether the phone answers.",
+      "description": "Check the phone using battery.status. online=true confirms a reply. Check ok for the action result. online=false means unconfirmed on this attempt. Inspect code and error.",
       "id": "link.status"
     },
     {
       "category": "Link/Status",
-      "description": "Diagnose the phone link: config file, endpoint, token presence, relay health.",
+      "description": "Check configuration and relay health without contacting the phone. reachable indicates an HTTP response. Check ok for a 2xx health status.",
       "id": "link.diagnose"
     },
     {
