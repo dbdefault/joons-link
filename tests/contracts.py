@@ -145,6 +145,103 @@ class LinkContract(unittest.TestCase):
                                ["battery.status", "job_result"])
         self.assertEqual(out["code"], "UNAUTHORIZED")
 
+    def test_unknown_actions_share_one_error_shape(self):
+        payloads = {
+            "bt.bogus2333": {
+                "ok": False, "completed": True, "code": "ACTION_NOT_SUPPORTED",
+                "message": "알 수 없는 블루투스 동작입니다.",
+            },
+            "music.bogus2333": {
+                "ok": False, "completed": True, "code": "AGENT_ROUTE_NOT_FOUND",
+            },
+            "ui.bogus2333": {
+                "ok": False, "completed": True, "code": "UI_BAD_ACTION",
+                "message": "unknown action: ui.bogus2333",
+                "previous_package": "com.example.staleapp",
+            },
+        }
+        expected_detail = {
+            "bt.bogus2333": "알 수 없는 블루투스 동작입니다.",
+            "music.bogus2333": "AGENT_ROUTE_NOT_FOUND",
+            "ui.bogus2333": "unknown action: ui.bogus2333",
+        }
+        expected_original = {
+            "bt.bogus2333": "ACTION_NOT_SUPPORTED",
+            "music.bogus2333": "AGENT_ROUTE_NOT_FOUND",
+            "ui.bogus2333": "UI_BAD_ACTION",
+        }
+
+        class ActionRelay(Relay):
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.server.calls.append(data["action"])
+                body = json.dumps(payloads[data["action"]]).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), ActionRelay) as server:
+            config = Path(tmp) / "fixture.json"
+            config.write_text(json.dumps({"devices": [{"device_id": "sample", "token": "fixture"}]}))
+            server.calls = []
+            worker = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
+            worker.start()
+            env = dict(PATH=os.environ["PATH"], HOME=tmp, JOONS_LINK_CONFIG=str(config),
+                       JOONS_LINK_ENDPOINT=f"http://127.0.0.1:{server.server_port}")
+            if os.name == "nt":
+                env["SystemRoot"] = os.environ["SystemRoot"]
+            try:
+                with subprocess.Popen([BIN, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      text=True, env=env) as proc:
+                    guard = threading.Timer(10, proc.kill)
+                    guard.start()
+                    try:
+                        def message(method, params, req_id=None):
+                            msg = dict(jsonrpc="2.0", method=method, params=params)
+                            if req_id is not None:
+                                msg["id"] = req_id
+                            print(json.dumps(msg), file=proc.stdin, flush=True)
+                            if req_id is not None:
+                                reply = json.loads(proc.stdout.readline())
+                                self.assertEqual(reply["id"], req_id)
+                                return reply
+
+                        self.assertIn("result", message("initialize", dict(
+                            protocolVersion="2025-06-18", clientInfo=dict(name="test", version="1"),
+                            capabilities={}), 1))
+                        message("notifications/initialized", {})
+                        shapes = []
+                        for i, (tool, action) in enumerate(
+                            [("link.bt", "bt.bogus2333"),
+                             ("link.music", "music.bogus2333"),
+                             ("link.ui", "ui.bogus2333")],
+                            2,
+                        ):
+                            reply = message("tools/call", dict(name=tool, arguments={"action": action}), i)
+                            result = reply["result"]
+                            self.assertTrue(result["isError"])
+                            body = result["structuredContent"]
+                            self.assertEqual(body["ok"], False)
+                            self.assertEqual(body["code"], "ACTION_NOT_SUPPORTED")
+                            self.assertEqual(body["message"], f"Unknown or unsupported action '{action}'.")
+                            self.assertEqual(body["detail"], expected_detail[action])
+                            self.assertEqual(body["original_code"], expected_original[action])
+                            self.assertEqual(body["action"], action)
+                            self.assertNotIn("previous_package", body)
+                            self.assertNotIn("com.example.staleapp", json.dumps(body))
+                            shapes.append(sorted(k for k in body if k != "link"))
+                        self.assertEqual(shapes[0], shapes[1])
+                        self.assertEqual(shapes[1], shapes[2])
+                    finally:
+                        proc.stdin.close()
+                        proc.wait(timeout=5)
+                        guard.cancel()
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_health_response_and_phone_completion_are_separate(self):
         out, _ = self.run_case([(503, b"busy", 0)], ["/healthz"], "diagnose")
         self.assertFalse(out["ok"])

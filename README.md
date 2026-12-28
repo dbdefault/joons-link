@@ -7,8 +7,9 @@ contacting the relay or phone; its output can contain private device metadata.
 JOONS 3.0 link module. It connects JOONS 3.0 to the existing JOONS
 phone app (APK unchanged): the phone polls an HTTPS relay, and this
 Rust module submits one job to that relay and polls for the result,
-returning the phone's answer unchanged. No ranking, filtering or
-rewriting of phone replies.
+returning the phone's answer unchanged except for unknown-action
+failures, which are rewritten to one error shape. No ranking or
+filtering of phone replies.
 
 Direct connection is the default: the phone talks to the Seattle
 relay and this module runs on Seattle, so BRAIN can be off. Pointing
@@ -55,6 +56,11 @@ Failures are explicit: `not_configured` (no phone.json, device or
 token), `offline` (phone did not answer in time or the job
 expired), `unauthorized` (relay rejected the client token), and
 `relay_error`. A phone reply with `ok: false` is an error result.
+Unknown or unsupported actions on `link.music`, `link.ui`,
+`link.transfer`, `link.bt`, and `link.call` return `isError` with
+`code` `ACTION_NOT_SUPPORTED`, a `message`, the original phone
+`detail`, and `original_code`. Stale fields such as
+`previous_package` are omitted.
 
 ## Run
 

@@ -325,8 +325,82 @@ fn wrap_result(
                 "elapsed_ms": started.elapsed().as_millis() as u64,
             }),
         );
+        normalize_unknown_action_error(object, action);
     }
     value
+}
+
+/// Phone handlers report unknown actions with different codes and fields.
+/// Rewrite that class of failure to one shape and drop stale UI state.
+fn normalize_unknown_action_error(object: &mut serde_json::Map<String, Value>, action: &str) {
+    if object.get("ok").and_then(Value::as_bool) != Some(false) {
+        return;
+    }
+    // Stale foreground-app names must not ride along on any phone error.
+    object.remove("previous_package");
+    if !is_unknown_action_error(object) {
+        return;
+    }
+    let original_code = object
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let original_message = ["message", "error", "detail"].into_iter().find_map(|key| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    });
+    let detail = original_message.unwrap_or_else(|| {
+        if original_code.is_empty() {
+            "phone reported an unknown or unsupported action".to_string()
+        } else {
+            original_code.clone()
+        }
+    });
+    let link = object.get("link").cloned();
+    object.clear();
+    object.insert("ok".to_string(), json!(false));
+    object.insert("code".to_string(), json!("ACTION_NOT_SUPPORTED"));
+    object.insert(
+        "message".to_string(),
+        json!(format!("Unknown or unsupported action '{action}'.")),
+    );
+    object.insert("detail".to_string(), json!(detail));
+    if !original_code.is_empty() {
+        object.insert("original_code".to_string(), json!(original_code));
+    }
+    object.insert("action".to_string(), json!(action));
+    if let Some(link) = link {
+        object.insert("link".to_string(), link);
+    }
+}
+
+fn is_unknown_action_error(object: &serde_json::Map<String, Value>) -> bool {
+    let code = object.get("code").and_then(Value::as_str).unwrap_or("");
+    if matches!(
+        code,
+        "ACTION_NOT_SUPPORTED" | "AGENT_ROUTE_NOT_FOUND" | "UI_BAD_ACTION"
+    ) {
+        return true;
+    }
+    ["message", "error", "detail"].into_iter().any(|key| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(looks_like_unknown_action)
+    })
+}
+
+fn looks_like_unknown_action(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("unknown action")
+        || lower.contains("unsupported action")
+        || lower.contains("action not supported")
+        || text.contains("알 수 없는")
 }
 
 pub fn devices() -> LinkResult {
@@ -494,5 +568,125 @@ mod tests {
         assert_eq!(clamp_timeout(None), DEFAULT_TIMEOUT_MS);
         assert_eq!(clamp_timeout(Some(10)), 1_000);
         assert_eq!(clamp_timeout(Some(999_999)), MAX_TIMEOUT_MS);
+    }
+
+    fn wrap_phone(value: Value, action: &str) -> Value {
+        let config = sample_config();
+        let device = pick_device(&config, None).unwrap();
+        wrap_result(
+            value,
+            device,
+            "https://relay.example/mobile-relay",
+            action,
+            Instant::now(),
+        )
+    }
+
+    fn assert_unknown_action_shape(value: &Value, action: &str, original_code: &str, detail: &str) {
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["code"], "ACTION_NOT_SUPPORTED");
+        assert_eq!(
+            value["message"],
+            format!("Unknown or unsupported action '{action}'.")
+        );
+        assert_eq!(value["detail"], detail);
+        assert_eq!(value["original_code"], original_code);
+        assert_eq!(value["action"], action);
+        assert!(value.get("previous_package").is_none());
+        assert!(value.get("link").is_some());
+        let keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(
+            keys,
+            [
+                "action",
+                "code",
+                "detail",
+                "link",
+                "message",
+                "ok",
+                "original_code"
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_action_errors_share_one_shape_and_keep_original_detail() {
+        let bt = wrap_phone(
+            json!({
+                "ok": false,
+                "completed": true,
+                "code": "ACTION_NOT_SUPPORTED",
+                "message": "알 수 없는 블루투스 동작입니다."
+            }),
+            "bt.bogus2333",
+        );
+        assert_unknown_action_shape(
+            &bt,
+            "bt.bogus2333",
+            "ACTION_NOT_SUPPORTED",
+            "알 수 없는 블루투스 동작입니다.",
+        );
+
+        let music = wrap_phone(
+            json!({
+                "ok": false,
+                "completed": true,
+                "code": "AGENT_ROUTE_NOT_FOUND"
+            }),
+            "music.bogus2333",
+        );
+        assert_unknown_action_shape(
+            &music,
+            "music.bogus2333",
+            "AGENT_ROUTE_NOT_FOUND",
+            "AGENT_ROUTE_NOT_FOUND",
+        );
+
+        let ui = wrap_phone(
+            json!({
+                "ok": false,
+                "completed": true,
+                "code": "UI_BAD_ACTION",
+                "message": "unknown action: ui.bogus2333",
+                "previous_package": "com.example.staleapp"
+            }),
+            "ui.bogus2333",
+        );
+        assert_unknown_action_shape(
+            &ui,
+            "ui.bogus2333",
+            "UI_BAD_ACTION",
+            "unknown action: ui.bogus2333",
+        );
+        assert!(!ui.to_string().contains("com.example.staleapp"));
+    }
+
+    #[test]
+    fn other_phone_errors_keep_their_code_and_drop_stale_package() {
+        let value = wrap_phone(
+            json!({
+                "ok": false,
+                "code": "PERMISSION_DENIED",
+                "message": "notification access is off",
+                "previous_package": "com.example.staleapp"
+            }),
+            "ui.status",
+        );
+        assert_eq!(value["code"], "PERMISSION_DENIED");
+        assert_eq!(value["message"], "notification access is off");
+        assert!(value.get("previous_package").is_none());
+        assert!(value.get("original_code").is_none());
+    }
+
+    #[test]
+    fn successful_phone_replies_are_not_rewritten() {
+        let value = wrap_phone(
+            json!({"ok": true, "playing": false, "previous_package": "com.example.player"}),
+            "music.status",
+        );
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["playing"], false);
+        assert_eq!(value["previous_package"], "com.example.player");
+        assert!(value.get("code").is_none());
     }
 }

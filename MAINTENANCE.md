@@ -102,7 +102,10 @@ tools. An illustrative CLI action is `joons-link call battery.status
 authorization. Windows shell quoting of JSON may differ.
 
 Action results preserve the phone reply with added `link` action, device,
-endpoint, route and elapsed metadata. A phone reply with `ok: false` is an MCP
+endpoint, route and elapsed metadata. Unknown or unsupported action failures
+are rewritten to `code` `ACTION_NOT_SUPPORTED` with `message`, original
+`detail`, `original_code` and `action`; stale fields such as
+`previous_package` are omitted. A phone reply with `ok: false` is an MCP
 error result for action tools. `status` instead converts many errors to
 structured `ok: false` with a code; CLI exit success can therefore accompany
 an offline status. For `diagnose`, reachable means the relay answered HTTP.

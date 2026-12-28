@@ -75,7 +75,7 @@
     },
     {
       "category": "Link/Control",
-      "description": "Control phone music (music.* action); params pass through unchanged. Requires user approval.",
+      "description": "Control phone music (music.* action); params pass through unchanged. Unknown or unsupported actions return isError with code ACTION_NOT_SUPPORTED, a message, and the original detail. Requires user approval.",
       "id": "link.music",
       "metadata_only": true,
       "input_schema": {
@@ -104,7 +104,7 @@
     },
     {
       "category": "Link/Control",
-      "description": "Drive the phone UI (ui.* action); params pass through unchanged. Requires user approval.",
+      "description": "Drive the phone UI (ui.* action); params pass through unchanged. Unknown or unsupported actions return isError with code ACTION_NOT_SUPPORTED, a message, and the original detail. Requires user approval.",
       "id": "link.ui",
       "metadata_only": true,
       "input_schema": {
@@ -133,7 +133,7 @@
     },
     {
       "category": "Link/Files",
-      "description": "Phone file transfer (transfer.* action); params pass through unchanged. Requires user approval.",
+      "description": "Phone file transfer (transfer.* action); params pass through unchanged. Unknown or unsupported actions return isError with code ACTION_NOT_SUPPORTED, a message, and the original detail. Requires user approval.",
       "id": "link.transfer",
       "metadata_only": true,
       "input_schema": {
@@ -162,7 +162,7 @@
     },
     {
       "category": "Link/Control",
-      "description": "Phone Bluetooth (bt.* action); params pass through unchanged. Requires user approval.",
+      "description": "Phone Bluetooth (bt.* action); params pass through unchanged. Unknown or unsupported actions return isError with code ACTION_NOT_SUPPORTED, a message, and the original detail. Requires user approval.",
       "id": "link.bt",
       "metadata_only": true,
       "input_schema": {
@@ -191,7 +191,7 @@
     },
     {
       "category": "Link/Control",
-      "description": "Submit any JOONS phone app action through the relay; params pass through unchanged. Requires user approval.",
+      "description": "Submit any JOONS phone app action through the relay; params pass through unchanged. Unknown or unsupported actions return isError with code ACTION_NOT_SUPPORTED, a message, and the original detail. Requires user approval.",
       "id": "link.call",
       "metadata_only": true,
       "input_schema": {
