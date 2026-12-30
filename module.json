@@ -15,7 +15,7 @@
   "tools": [
     {
       "category": "Link/Status",
-      "description": "Check the phone using battery.status. online=true confirms a reply. Check ok for the action result. online=false means unconfirmed on this attempt. Inspect code and error.",
+      "description": "Check the phone using battery.status. online=true confirms a phone reply; online=false means the relay reported the job expired; online=null means the online state was not measured. Check ok, code and error.",
       "id": "link.status"
     },
     {

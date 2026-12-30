@@ -76,7 +76,7 @@ class LinkContract(unittest.TestCase):
             with self.subTest(status=status):
                 out, _ = self.run_case([(status, body, 0)], ["battery.status"])
                 self.assertEqual(out.get("code"), code)
-                self.assertFalse(out["online"])
+                self.assertIsNone(out["online"])
 
     def test_budget_covers_submit_and_poll_body(self):
         for poll in [False, True]:

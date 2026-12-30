@@ -24,7 +24,7 @@ struct ToolDef {
 const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "link.status",
-        description: "Check the phone using battery.status. online=true confirms a reply. Check ok for the action result. online=false means unconfirmed on this attempt. Inspect code and error. Use link.devices and specify device when multiple phones are registered. Without a marked default the first registered phone is selected.",
+        description: "Check the phone using battery.status. online=true confirms a phone reply; online=false means the relay reported the job expired; online=null means the online state was not measured. Check ok, code and error. Use link.devices and specify device when multiple phones are registered. Without a marked default the first registered phone is selected.",
         read_only: true,
         action: None,
         default_action: None,
@@ -321,21 +321,37 @@ impl ServerHandler for LinkServer {
     }
 }
 
+const ACTION_FORMAT: &str =
+    "action must not contain whitespace, controls or empty dot-separated segments.";
+
+fn validate_action(action: &str) -> Result<(), ErrorData> {
+    if action.is_empty()
+        || action.chars().any(|c| c.is_whitespace() || c.is_control())
+        || action.starts_with('.')
+        || action.ends_with('.')
+        || action.contains("..")
+    {
+        return Err(ErrorData::invalid_params(ACTION_FORMAT.to_string(), None));
+    }
+    Ok(())
+}
+
 fn resolve_action(def: &ToolDef, args: &Map<String, Value>) -> Result<String, ErrorData> {
     match def.action {
-        Some("*") => opt_str(args, "action")?
-            .filter(|a| !a.trim().is_empty())
-            .map(|a| a.trim().to_string())
-            .ok_or_else(|| {
+        Some("*") => {
+            let action = opt_str(args, "action")?.ok_or_else(|| {
                 ErrorData::invalid_params("missing string argument 'action'".to_string(), None)
-            }),
+            })?;
+            validate_action(action)?;
+            Ok(action.to_string())
+        }
         Some(prefix) if prefix.ends_with('.') => {
-            let action = opt_str(args, "action")?
-                .map(|a| a.trim().to_string())
-                .filter(|a| !a.is_empty())
-                .or_else(|| def.default_action.map(str::to_string))
-                .unwrap_or_default();
-            if action.starts_with(prefix) {
+            let action = match opt_str(args, "action")? {
+                Some(action) => action.to_string(),
+                None => def.default_action.unwrap_or_default().to_string(),
+            };
+            validate_action(&action)?;
+            if action.starts_with(prefix) && action.len() > prefix.len() {
                 Ok(action)
             } else {
                 Err(ErrorData::invalid_params(
@@ -389,6 +405,68 @@ mod input_tests {
             if let Some(action) = tool.default_action {
                 assert_eq!(resolve_action(tool, &Map::new()).unwrap(), action);
             }
+        }
+    }
+    fn action_tool(name: &str) -> &'static ToolDef {
+        TOOLS.iter().find(|t| t.name == name).unwrap()
+    }
+    fn with_action(action: Value) -> Map<String, Value> {
+        Map::from_iter([("action".into(), action)])
+    }
+    #[test]
+    fn call_rejects_malformed_actions_before_relay() {
+        let call = action_tool("link.call");
+        for action in [
+            " battery.status",
+            "battery.status ",
+            "battery\u{9}.status",
+            "battery\n.status",
+            "battery\u{7}.status",
+            "battery..status",
+            "battery.status.",
+            ".battery.status",
+            "battery .status",
+        ] {
+            let err = resolve_action(call, &with_action(json!(action))).unwrap_err();
+            assert_eq!(format!("{}", err.message), ACTION_FORMAT, "{action:?}");
+        }
+        assert_eq!(
+            resolve_action(call, &with_action(json!("battery.status"))).unwrap(),
+            "battery.status"
+        );
+    }
+    #[test]
+    fn prefix_tools_share_the_action_format_rule() {
+        for (name, action) in [
+            ("link.bt", "bt..status"),
+            ("link.music", "music.status "),
+            ("link.transfer", "transfer.\tdescribe"),
+            ("link.ui", "ui.status."),
+            ("link.ui", "ui..status"),
+        ] {
+            let tool = action_tool(name);
+            let err = resolve_action(tool, &with_action(json!(action))).unwrap_err();
+            assert_eq!(
+                format!("{}", err.message),
+                ACTION_FORMAT,
+                "{name} {action:?}"
+            );
+        }
+        let err = resolve_action(action_tool("link.bt"), &with_action(json!("music.status")))
+            .unwrap_err();
+        assert_eq!(
+            format!("{}", err.message),
+            "action for link.bt must start with 'bt.'"
+        );
+        for tool in TOOLS
+            .iter()
+            .filter(|t| t.action.is_some_and(|a| a.ends_with('.')))
+        {
+            let valid = tool.default_action.unwrap();
+            assert_eq!(
+                resolve_action(tool, &with_action(json!(valid))).unwrap(),
+                valid
+            );
         }
     }
 }

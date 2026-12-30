@@ -48,10 +48,12 @@ and waits (default 30000 for actions, 8000 for status, range 1000–110000).
 A timeout leaves the action outcome unknown. Check the job before retrying.
 Use the final relay endpoint directly because redirects are not followed.
 
-Failures are explicit: `not_configured` (no phone.json, device or
-token), `offline` (phone did not answer in time or the job
-expired), `unauthorized` (relay rejected the client token), and
-`relay_error`. A phone reply with `ok: false` is an error result.
+Failures are explicit: `not_configured` (no phone.json, device,
+token or relay endpoint), `offline` (the job expired), `unauthorized` (relay rejected the
+client token), `relay_error` (the relay returned an invalid or unsupported
+reply), and `relay_unreachable` or `device_offline_or_unresponsive` when
+the call deadline expires. A phone reply with `ok: false` is an error
+result.
 
 ## Run
 

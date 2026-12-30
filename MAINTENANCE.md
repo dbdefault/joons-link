@@ -109,8 +109,10 @@ an offline status. For `diagnose`, reachable means the relay answered HTTP.
 Only 2xx yields ok. The response can include the health body. No phone job
 is sent by this check. Redirects are not followed. For phone requests,
 the same deadline covers submission, response bodies, sleeps and polling.
-A local deadline produces RELAY_ERROR with an unknown action outcome.
-Verify job state before any manual retry.
+A local deadline produces `DEVICE_OFFLINE_OR_UNRESPONSIVE` when the relay is healthy and
+`RELAY_UNREACHABLE` when relay health is unreachable or not 2xx, in both
+cases with an unknown action outcome. `link.status` has no `OFFLINE` on a
+timeout. Verify job state before any manual retry.
 
 ### Synthetic fixture and source-derived responses
 
@@ -142,7 +144,7 @@ as measured output.
 MCP `link.status` with `{}` in isolated probe mode returns the complete
 structured value `{"ok":true,"probe":true,"tool":"link.status","note":"isolated contract probe; no relay or phone contacted"}`.
 With probe mode off and missing config, `status` instead returns an excerpt
-`{"ok":false,"online":false,"code":"NOT_CONFIGURED"}` with error and build
+`{"ok":false,"online":null,"code":"NOT_CONFIGURED"}` with error and build
 metadata. For a reachable relay responding HTTP 503, `diagnose` can return
 `"ok":false` with `relay_health` containing
 `{"reachable":true,"http_status":503,"body":null}`; reachability is not
@@ -163,14 +165,15 @@ and deployment actions require their own authorization.
    fixture or redacted expected metadata, including `has_token`; this does
    not test the relay or phone.
 2. **Relay reachable but phone offline.** Diagnosis: `diagnose` reports
-   reachability while `status` reports `OFFLINE`; distinguish the relay HTTP
+   reachability while `status` reports `DEVICE_OFFLINE_OR_UNRESPONSIVE`, or
+   `OFFLINE` on an expired job; distinguish the relay HTTP
    status, selected endpoint and route label from the phone polling/job path.
    A timeout does not prove the job did not execute. Repair: an authorized
    operator investigates the phone app's connection and matching relay
    configuration; do not blindly replay a potentially mutating job.
    Verification: first inspect job state using the available operator
    procedure; only with consent submit a fresh read-only status request and
-   inspect both `online` and the phone reply. A reply can carry `ok:false`. If `online:false`, read `code` and `error` before drawing conclusions about device availability. A healthy `/healthz` alone is
+   inspect both `online` and the phone reply. A reply can carry `ok:false`. If `online` is `false` or `null`, read `code` and `error` before drawing conclusions about device availability. A healthy `/healthz` alone is
    insufficient.
 3. **Rejected token.** Diagnosis: HTTP 401/403 maps to `unauthorized` before
    decoding the response body. Other non-2xx action responses yield `relay_error`. Repair: arrange authorized
@@ -183,11 +186,13 @@ and deployment actions require their own authorization.
 Timeout defaults to 30 seconds (status: 8 seconds), clamped to 1–110 seconds;
 each HTTP request has its own timeout, so elapsed wall time need not exactly
 match the job wait. `not_configured` means missing/unreadable/malformed config,
-device, token or endpoint; `offline` means job timeout or relay expiry;
-`unauthorized` means JSON-decoded HTTP 401/403; a non-JSON response is
-reported as `relay_error` before status mapping. Other relay or transport
-failures are `relay_error`; invalid device, action or params are invalid
-arguments. Check config selection and redacted output, then relay health,
+device, token or endpoint; `offline` means relay expiry;
+`relay_unreachable` means the relay was unreachable or its health check was
+not 2xx, while `device_offline_or_unresponsive` means the relay was healthy
+or answered a request before the phone failed to answer in time.
+`unauthorized` means HTTP 401/403; a non-JSON response is reported as
+`relay_error`. Other relay protocol failures are `relay_error`; invalid
+device, action or params are invalid arguments. Check config selection and redacted output, then relay health,
 then authorized phone availability; do not equate a healthy relay with a
 healthy phone. Inspect phone-side `ok` and error details separately.
 

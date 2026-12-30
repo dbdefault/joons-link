@@ -22,6 +22,10 @@ pub enum LinkError {
     Unauthorized(String),
     #[error("relay_error: {0}")]
     Relay(String),
+    #[error("relay_unreachable: {0}")]
+    RelayUnreachable(String),
+    #[error("device_offline_or_unresponsive: {0}")]
+    DeviceUnresponsive(String),
 }
 
 pub type LinkResult = Result<Value, LinkError>;
@@ -128,19 +132,24 @@ fn pick_device<'a>(config: &'a PhoneConfig, wanted: Option<&str>) -> Result<&'a 
 }
 
 fn endpoint_for(config: &PhoneConfig, device: &Device) -> Result<String, LinkError> {
-    if let Ok(endpoint) = std::env::var("JOONS_LINK_ENDPOINT")
-        && !endpoint.trim().is_empty()
+    if let Ok(endpoint) = std::env::var("JOONS_LINK_ENDPOINT") {
+        let endpoint = endpoint.trim().trim_end_matches('/');
+        if !endpoint.is_empty() {
+            return Ok(endpoint.to_string());
+        }
+    }
+    if let Some(endpoint) = device
+        .endpoints
+        .iter()
+        .chain(config.endpoint.iter())
+        .map(|endpoint| endpoint.trim().trim_end_matches('/'))
+        .find(|endpoint| !endpoint.is_empty())
     {
-        return Ok(endpoint.trim().trim_end_matches('/').to_string());
-    }
-    if let Some(endpoint) = device.endpoints.first() {
-        return Ok(endpoint.trim().trim_end_matches('/').to_string());
-    }
-    if let Some(endpoint) = &config.endpoint {
-        return Ok(endpoint.trim().trim_end_matches('/').to_string());
+        return Ok(endpoint.to_string());
     }
     Err(LinkError::NotConfigured(
-        "no relay endpoint in phone.json and JOONS_LINK_ENDPOINT is unset".to_string(),
+        "no relay endpoint configured in phone.json and JOONS_LINK_ENDPOINT is unset or empty"
+            .to_string(),
     ))
 }
 
@@ -174,7 +183,9 @@ async fn relay_post(
         .json(body)
         .send()
         .await
-        .map_err(|e| LinkError::Relay(format!("relay request failed at {endpoint}: {e}; action outcome unknown, verify before retrying")))?;
+        .map_err(|e| LinkError::RelayUnreachable(format!(
+            "relay request failed at {endpoint}: {e}; action outcome unknown, verify before retrying"
+        )))?;
     let status = response.status();
     if status.as_u16() == 401 || status.as_u16() == 403 {
         return Err(LinkError::Unauthorized(format!(
@@ -225,14 +236,14 @@ pub async fn call_phone(
     );
     let client = http_client()?;
     let deadline = tokio::time::Instant::from_std(started + Duration::from_millis(timeout_ms));
-    let timed_out = || {
-        LinkError::Relay(format!(
-            "deadline of {timeout_ms} ms reached; action outcome unknown, verify before retrying"
-        ))
-    };
+    let mut relay_responded = false;
+    enum CallFailure {
+        Link(LinkError),
+        Deadline,
+    }
     let exchange = async {
         if tokio::time::Instant::now() >= deadline {
-            return Err(timed_out());
+            return Err(CallFailure::Deadline);
         }
         let submitted = relay_post(
             &client,
@@ -247,7 +258,9 @@ pub async fn call_phone(
                 "params": params,
             }),
         )
-        .await?;
+        .await
+        .map_err(CallFailure::Link)?;
+        relay_responded = true;
         if submitted.get("completed").and_then(Value::as_bool) == Some(true) {
             return Ok(wrap_result(submitted, device, &endpoint, action, started));
         }
@@ -255,19 +268,19 @@ pub async fn call_phone(
             .get("job_id")
             .and_then(Value::as_str)
             .ok_or_else(|| {
-                LinkError::Relay(format!(
+                CallFailure::Link(LinkError::Relay(format!(
                     "relay did not accept the job: {}",
                     submitted
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("no job_id")
-                ))
+                )))
             })?
             .to_string();
         loop {
             tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
             if tokio::time::Instant::now() >= deadline {
-                return Err(timed_out());
+                return Err(CallFailure::Deadline);
             }
             let polled = relay_post(
                 &client,
@@ -280,7 +293,8 @@ pub async fn call_phone(
                     "job_id": job_id,
                 }),
             )
-            .await?;
+            .await
+            .map_err(CallFailure::Link)?;
             if polled.get("completed").and_then(Value::as_bool) == Some(true) {
                 return Ok(wrap_result(polled, device, &endpoint, action, started));
             }
@@ -290,23 +304,41 @@ pub async fn call_phone(
                     .and_then(Value::as_str)
                     .unwrap_or("RELAY_ERROR");
                 if code == "RELAY_EXPIRED" {
-                    return Err(LinkError::Offline(format!(
+                    return Err(CallFailure::Link(LinkError::Offline(format!(
                         "job for action '{action}' expired at the relay before the phone answered; the phone is likely offline"
-                    )));
+                    ))));
                 }
-                return Err(LinkError::Relay(format!(
+                return Err(CallFailure::Link(LinkError::Relay(format!(
                     "relay error {code}: {}",
                     polled
                         .get("error")
                         .and_then(Value::as_str)
                         .unwrap_or("unknown")
-                )));
+                ))));
             }
         }
     };
-    tokio::time::timeout_at(deadline, exchange)
-        .await
-        .map_err(|_| timed_out())?
+    match tokio::time::timeout_at(deadline, exchange).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(CallFailure::Link(error))) => Err(error),
+        Ok(Err(CallFailure::Deadline)) | Err(_) => {
+            let health = if relay_responded {
+                json!({"reachable": true, "http_status": 200})
+            } else {
+                probe_relay_health(&client, &endpoint, Duration::from_secs(2)).await
+            };
+            Err(timeout_classification(
+                &health,
+                &endpoint,
+                timeout_ms,
+                if relay_responded {
+                    "answered a request"
+                } else {
+                    "is healthy"
+                },
+            ))
+        }
+    }
 }
 
 fn wrap_result(
@@ -360,29 +392,85 @@ pub async fn status(device: Option<&str>, timeout_ms: Option<u64>) -> LinkResult
             }
             Ok(value)
         }
-        Err(e) => Ok(json!({
-            "ok": false,
-            "online": false,
-            "code": match e {
-                LinkError::NotConfigured(_) => "NOT_CONFIGURED",
-                LinkError::Unauthorized(_) => "UNAUTHORIZED",
-                LinkError::Offline(_) => "OFFLINE",
-                LinkError::Invalid(_) => "INVALID",
-                LinkError::Relay(_) => "RELAY_ERROR",
-            },
-            "error": e.to_string(),
-            "route": route_label(),
-            "module": MODULE,
-            "product": PRODUCT,
-            "revision": REVISION,
-            "schema_version": SCHEMA_VERSION,
-            "build_commit": BUILD_COMMIT,
-        })),
+        Err(e) => Ok(status_error(&e)),
+    }
+}
+
+fn status_error(error: &LinkError) -> Value {
+    let online = match error {
+        LinkError::Offline(_) => json!(false),
+        _ => Value::Null,
+    };
+    json!({
+        "ok": false,
+        "online": online,
+        "code": status_code(error),
+        "error": error.to_string(),
+        "route": route_label(),
+        "module": MODULE,
+        "product": PRODUCT,
+        "revision": REVISION,
+        "schema_version": SCHEMA_VERSION,
+        "build_commit": BUILD_COMMIT,
+    })
+}
+
+fn status_code(error: &LinkError) -> &'static str {
+    match error {
+        LinkError::NotConfigured(_) => "NOT_CONFIGURED",
+        LinkError::Unauthorized(_) => "UNAUTHORIZED",
+        LinkError::Offline(_) => "OFFLINE",
+        LinkError::Invalid(_) => "INVALID",
+        LinkError::Relay(_) => "RELAY_ERROR",
+        LinkError::RelayUnreachable(_) => "RELAY_UNREACHABLE",
+        LinkError::DeviceUnresponsive(_) => "DEVICE_OFFLINE_OR_UNRESPONSIVE",
     }
 }
 
 fn relay_healthy(health: &Value) -> bool {
     health["reachable"] == true && matches!(health["http_status"].as_u64(), Some(200..=299))
+}
+
+fn timeout_classification(
+    health: &Value,
+    endpoint: &str,
+    timeout_ms: u64,
+    relay_basis: &str,
+) -> LinkError {
+    if relay_healthy(health) {
+        LinkError::DeviceUnresponsive(format!(
+            "deadline of {timeout_ms} ms reached at {endpoint}; relay {relay_basis} but the phone did not answer in time; action outcome unknown, verify before retrying"
+        ))
+    } else {
+        let detail = health["error"].as_str().map_or_else(
+            || {
+                health["http_status"].as_u64().map_or_else(
+                    || "no healthy HTTP response".to_string(),
+                    |s| format!("HTTP {s}"),
+                )
+            },
+            str::to_string,
+        );
+        LinkError::RelayUnreachable(format!(
+            "deadline of {timeout_ms} ms reached at {endpoint}; relay health check failed ({detail}); action outcome unknown, verify before retrying"
+        ))
+    }
+}
+
+async fn probe_relay_health(client: &reqwest::Client, endpoint: &str, timeout: Duration) -> Value {
+    match client
+        .get(format!("{endpoint}/healthz"))
+        .timeout(timeout)
+        .send()
+        .await
+    {
+        Ok(response) => {
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.unwrap_or(Value::Null);
+            json!({"reachable": true, "http_status": status, "body": body})
+        }
+        Err(e) => json!({"reachable": false, "error": e.to_string()}),
+    }
 }
 
 pub async fn diagnose(device: Option<&str>) -> LinkResult {
@@ -402,19 +490,7 @@ pub async fn diagnose(device: Option<&str>) -> LinkResult {
     let device = pick_device(&config, device)?;
     let endpoint = endpoint_for(&config, device)?;
     let client = http_client()?;
-    let health = match client
-        .get(format!("{endpoint}/healthz"))
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await
-    {
-        Ok(response) => {
-            let status = response.status().as_u16();
-            let body: Value = response.json().await.unwrap_or(Value::Null);
-            json!({"reachable": true, "http_status": status, "body": body})
-        }
-        Err(e) => json!({"reachable": false, "error": e.to_string()}),
-    };
+    let health = probe_relay_health(&client, &endpoint, Duration::from_secs(10)).await;
     Ok(json!({
         "ok": relay_healthy(&health),
         "config_path": path.display().to_string(),
@@ -493,9 +569,99 @@ mod tests {
     }
 
     #[test]
+    fn blank_endpoints_are_not_valid_configuration() {
+        if std::env::var("JOONS_LINK_ENDPOINT").is_ok() {
+            return;
+        }
+        let mut config = sample_config();
+        config.devices[0].endpoints = vec!["  ".to_string(), "/".to_string()];
+        config.endpoint = Some(" / ".to_string());
+        let device = pick_device(&config, None).unwrap();
+        let error = endpoint_for(&config, device).unwrap_err();
+        assert!(matches!(error, LinkError::NotConfigured(_)));
+        assert_eq!(status_code(&error), "NOT_CONFIGURED");
+
+        let mut empty = sample_config();
+        empty.devices.clear();
+        let error = pick_device(&empty, None).unwrap_err();
+        assert!(matches!(error, LinkError::NotConfigured(_)));
+        assert_eq!(status_code(&error), "NOT_CONFIGURED");
+    }
+
+    #[test]
+    fn blank_endpoints_fall_back_to_valid_ones() {
+        if std::env::var("JOONS_LINK_ENDPOINT").is_ok() {
+            return;
+        }
+        let mut config = sample_config();
+        config.devices[0].endpoints = vec![String::new(), " /".to_string()];
+        let device = pick_device(&config, None).unwrap();
+        assert_eq!(
+            endpoint_for(&config, device).unwrap(),
+            "https://example.invalid/mobile-relay"
+        );
+
+        let mut config = sample_config();
+        config.devices[0].endpoints = vec![
+            String::new(),
+            "https://relay.example/mobile-relay/".to_string(),
+        ];
+        let device = pick_device(&config, None).unwrap();
+        assert_eq!(
+            endpoint_for(&config, device).unwrap(),
+            "https://relay.example/mobile-relay"
+        );
+    }
+
+    #[test]
+    fn status_errors_only_report_false_online_when_offline_is_known() {
+        for error in [
+            LinkError::NotConfigured("missing config".to_string()),
+            LinkError::Invalid("unknown device".to_string()),
+            LinkError::Unauthorized("rejected token".to_string()),
+            LinkError::Relay("relay error".to_string()),
+            LinkError::RelayUnreachable("relay unreachable".to_string()),
+            LinkError::DeviceUnresponsive("deadline reached".to_string()),
+        ] {
+            let value = status_error(&error);
+            assert_eq!(value["ok"], json!(false));
+            assert_eq!(value["online"], Value::Null, "{error}");
+            assert_eq!(value["code"], status_code(&error));
+        }
+        let offline = status_error(&LinkError::Offline("job expired".to_string()));
+        assert_eq!(offline["ok"], json!(false));
+        assert_eq!(offline["online"], json!(false));
+        assert_eq!(offline["code"], json!("OFFLINE"));
+    }
+
+    #[test]
     fn timeout_is_clamped() {
         assert_eq!(clamp_timeout(None), DEFAULT_TIMEOUT_MS);
         assert_eq!(clamp_timeout(Some(10)), 1_000);
         assert_eq!(clamp_timeout(Some(999_999)), MAX_TIMEOUT_MS);
+    }
+
+    #[test]
+    fn timeout_health_check_separates_relay_outage_from_unresponsive_phone() {
+        let healthy = json!({"reachable": true, "http_status": 200});
+        let error = timeout_classification(&healthy, "https://relay.example", 8_000, "is healthy");
+        assert_eq!(status_code(&error), "DEVICE_OFFLINE_OR_UNRESPONSIVE");
+        let message = error.to_string();
+        assert!(message.starts_with("device_offline_or_unresponsive: "));
+        assert!(message.contains("8000 ms"));
+        assert!(message.contains("relay") && message.contains("healthy"));
+
+        for health in [
+            json!({"reachable": false, "error": "connection refused"}),
+            json!({"reachable": true, "http_status": 503}),
+            json!({"reachable": true}),
+        ] {
+            let error =
+                timeout_classification(&health, "https://relay.example", 8_000, "is healthy");
+            assert_eq!(status_code(&error), "RELAY_UNREACHABLE");
+            let message = error.to_string();
+            assert!(message.starts_with("relay_unreachable: "));
+            assert!(message.contains("8000 ms"));
+        }
     }
 }
