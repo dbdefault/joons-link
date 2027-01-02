@@ -252,6 +252,19 @@ fn opt_timeout(args: &Map<String, Value>) -> Result<Option<u64>, ErrorData> {
 fn map_err(e: LinkError) -> ErrorData {
     match e {
         LinkError::Invalid(m) => ErrorData::invalid_params(m, None),
+        ref timeout @ LinkError::Timeout {
+            ref request_id,
+            ref job_id,
+            ..
+        } => ErrorData::internal_error(
+            timeout.to_string(),
+            Some(json!({
+                "request_id": request_id,
+                "job_id": job_id,
+                "outcome": "unconfirmed",
+                "retry_automatically": false,
+            })),
+        ),
         other => ErrorData::internal_error(other.to_string(), None),
     }
 }
@@ -282,6 +295,13 @@ impl ServerHandler for LinkServer {
             .ok_or_else(|| {
                 ErrorData::invalid_params(format!("unknown tool '{}'", request.name), None)
             })?;
+        let schema = schema_for(def);
+        if args
+            .keys()
+            .any(|key| schema["properties"].get(key).is_none())
+        {
+            return Err(ErrorData::invalid_params("unsupported argument", None));
+        }
         if def.read_only
             && let Some(probe) = probe_response(def.name)
         {
@@ -321,10 +341,10 @@ impl ServerHandler for LinkServer {
     }
 }
 
-const ACTION_FORMAT: &str =
+pub(crate) const ACTION_FORMAT: &str =
     "action must not contain whitespace, controls or empty dot-separated segments.";
 
-fn validate_action(action: &str) -> Result<(), ErrorData> {
+pub(crate) fn validate_action(action: &str) -> Result<(), ErrorData> {
     if action.is_empty()
         || action.chars().any(|c| c.is_whitespace() || c.is_control())
         || action.starts_with('.')
@@ -468,5 +488,34 @@ mod input_tests {
                 valid
             );
         }
+    }
+
+    #[test]
+    fn timeout_errors_preserve_request_and_job_ids_in_error_data() {
+        let with_job = map_err(LinkError::Timeout {
+            relay_responded: true,
+            reason: "deadline of 5000 ms reached".into(),
+            request_id: "req-1".into(),
+            job_id: Some("job-42".into()),
+        });
+        assert!(with_job.message.starts_with("device_offline_or_unresponsive: "));
+        let data = with_job.data.expect("timeout error must include data");
+        assert_eq!(data["request_id"], json!("req-1"));
+        assert_eq!(data["job_id"], json!("job-42"));
+        assert_eq!(data["outcome"], json!("unconfirmed"));
+        assert_eq!(data["retry_automatically"], json!(false));
+
+        let without_job = map_err(LinkError::Timeout {
+            relay_responded: false,
+            reason: "deadline of 5000 ms reached".into(),
+            request_id: "req-2".into(),
+            job_id: None,
+        });
+        assert!(without_job.message.starts_with("relay_unreachable: "));
+        let data = without_job.data.expect("timeout error must include data");
+        assert_eq!(data["request_id"], json!("req-2"));
+        assert_eq!(data["job_id"], Value::Null);
+        assert_eq!(data["outcome"], json!("unconfirmed"));
+        assert_eq!(data["retry_automatically"], json!(false));
     }
 }
